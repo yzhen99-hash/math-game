@@ -93,7 +93,8 @@
 
   .stage{
     width:min(920px,100%);
-    height:530px;
+    aspect-ratio:920 / 530;
+    height:auto;
     background:linear-gradient(180deg,#f5f5f5,#ebebeb);
     border-radius:22px;
     box-shadow:0 14px 28px rgba(0,0,0,.08);
@@ -103,19 +104,21 @@
   .scene{
     position:absolute;
     inset:0;
+    width:100%;
+    height:100%;
     pointer-events:none;
   }
   .pan-zone{
     position:absolute;
-    width:190px;
-    height:82px;
+    width:152px;
+    height:100px;
     display:flex;
     flex-wrap:wrap;
     justify-content:center;
     align-items:flex-end;
     align-content:flex-end;
-    gap:8px;
-    padding:6px 8px 16px;
+    gap:5px;
+    padding:4px 4px 0;
     border-radius:0 0 90px 90px/0 0 34px 34px;
     pointer-events:auto;
   }
@@ -123,7 +126,9 @@
     outline:2px dashed rgba(186,131,31,.6);
     background:rgba(255,235,170,.14);
   }
-  #left-pan, #right-pan{ transform:translate(-50%,-50%); }
+  #left-pan, #right-pan{ transform:translate(-50%,-100%) scale(var(--pan-scale,1)); transform-origin:50% 100%; }
+  .pan-zone .weight{ flex-shrink:0; }
+  .pan-zone.hover{ outline-width:4px; }
   .pan-zone{ z-index:4; }
 
   .weight{
@@ -201,8 +206,11 @@
     .top{ grid-template-columns:1fr; }
     .status{ min-width:unset; }
     .controls{ justify-content:center; }
-    .stage{ height:500px; }
-    .pan-zone{ width:160px; }
+    body{ padding:8px; gap:10px; }
+    .panel{ padding:12px; }
+    .stage{ border-radius:14px; }
+    .supply-row{ gap:10px; }
+    .equation-text{ overflow-wrap:anywhere; }
   }
 </style>
 </head>
@@ -329,15 +337,16 @@
     const yOffset = (h - 530 * scale) / 2;
     const radians = angle * Math.PI / 180;
     const cos = Math.cos(radians), sin = Math.sin(radians);
-    // 負角度代表左邊下降，正角度代表右邊下降。
+    // SVG y 軸向下：負角度左側下降，正角度右側下降。
     for(const [pan, x] of [[leftPan,264], [rightPan,656]]){
-      const y = 207; // 秤盤上緣的砝碼可放置區域中心
+      const y = 252; // 以秤盤上緣中心為縮放及定位基準
       const dx = x - 460, dy = y - 108;
       const newX = 460 + dx*cos - dy*sin;
       const newY = 108 + dx*sin + dy*cos;
       pan.style.left = (xOffset + newX * scale) + 'px';
       pan.style.top = (yOffset + newY * scale) + 'px';
       pan.style.right = 'auto';
+      pan.style.setProperty('--pan-scale', scale);
     }
   }
 
@@ -363,6 +372,7 @@
   }
 
   window.addEventListener('resize', () => positionPans(currentAngle));
+  if ('ResizeObserver' in window) new ResizeObserver(() => positionPans(currentAngle)).observe(stage);
 
   function createWeight(type, value){
     const el = document.createElement('div');
@@ -383,7 +393,8 @@
     const pans = [leftPan, rightPan];
     for(const pan of pans){
       const r = pan.getBoundingClientRect();
-      if(x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return pan;
+      if ([...pan.children].some(el => { const b = el.getBoundingClientRect(); return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; })) return pan;
+      if(x >= r.left - 5 && x <= r.right + 5 && y >= r.top - 8 && y <= r.bottom + 16) return pan;
     }
     return null;
   }
@@ -443,8 +454,10 @@
   }
 
   function startDrag(sourceEl, event){
+    if(!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     event.stopPropagation();
+    const pointerId = event.pointerId;
 
     const fromTemplate = sourceEl.dataset.template === '1';
     const rect = sourceEl.getBoundingClientRect();
@@ -457,19 +470,33 @@
     ghost.style.top = rect.top + 'px';
     ghost.style.width = rect.width + 'px';
     ghost.style.height = rect.height + 'px';
+    ghost.style.fontSize = (parseFloat(getComputedStyle(sourceEl).fontSize) * rect.width / sourceEl.offsetWidth) + 'px';
     document.body.appendChild(ghost);
 
     if(!fromTemplate) sourceEl.style.visibility = 'hidden';
 
     function onMove(e){
+      if(e.pointerId !== pointerId) return;
       ghost.style.left = (e.clientX - offsetX) + 'px';
       ghost.style.top = (e.clientY - offsetY) + 'px';
       addHover(getPanAt(e.clientX, e.clientY));
     }
 
-    function onUp(e){
+    function cleanup(){
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    }
+    function onCancel(e){
+      if(e.pointerId !== pointerId) return;
+      cleanup();
+      sourceEl.style.visibility = 'visible';
+      ghost.remove();
+      clearHover();
+    }
+    function onUp(e){
+      if(e.pointerId !== pointerId) return;
+      cleanup();
       const targetPan = getPanAt(e.clientX, e.clientY);
       clearHover();
 
@@ -493,6 +520,7 @@
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
   }
 
   document.addEventListener('pointerdown', (e) => {
